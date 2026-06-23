@@ -1,0 +1,770 @@
+<template>
+	<view class="page">
+		<view class="hero">
+			<text class="eyebrow">{{ t.eyebrow }}</text>
+			<text class="title">{{ t.title }}</text>
+			<text class="subtitle">{{ t.subtitle }}</text>
+		</view>
+
+		<view class="card">
+			<text class="label">{{ t.nickname }}</text>
+			<view class="profile-row">
+				<image v-if="avatarUrl !== ''" class="profile-avatar" :src="avatarUrl" mode="aspectFill" @click="chooseAvatarFromAlbum"></image>
+				<view v-else class="profile-avatar empty-avatar" @click="chooseAvatarFromAlbum">
+					<text class="avatar-text">{{ getNicknameInitial() }}</text>
+				</view>
+				<view class="profile-main">
+					<input class="input" type="nickname" :value="nickname" maxlength="16" :placeholder="t.nicknamePlaceholder" @input="onNicknameInput" @blur="syncActiveRoomProfile" />
+					<text class="avatar-tip">{{ t.avatarTip }}</text>
+				</view>
+			</view>
+			<text class="hint">{{ t.nicknameHint }}</text>
+		</view>
+
+		<view class="actions">
+			<button class="primary-btn" :loading="loading" :disabled="loading" @click="handleCreateRoom">{{ t.createRoom }}</button>
+			<button v-if="pendingRoomId !== '' || pendingRoomCode !== ''" class="primary-btn" :loading="loading" :disabled="loading" @click="handleJoinSharedRoom">{{ t.joinSharedRoom }}</button>
+			<button class="secondary-btn" :disabled="loading" @click="handleScanRoom">{{ t.scanRoom }}</button>
+		</view>
+
+		<view v-if="activeRoom.room != null" class="card compact">
+			<text class="section-title">{{ t.currentRoom }}</text>
+			<text class="room-name">{{ activeRoom.room.name || activeRoom.room.roomCode }}</text>
+			<text class="hint">{{ t.myScore }} {{ formatSignedScore(activeRoom.player.score) }}</text>
+			<view class="inline-actions">
+				<button class="secondary-btn compact-btn" @click="enterRoom(activeRoom.room._id)">{{ t.enterRoom }}</button>
+				<button class="danger-btn compact-btn" :loading="loading" :disabled="loading" @click="handleLeaveActiveRoom">{{ t.leaveRoom }}</button>
+			</view>
+		</view>
+
+		<view class="card compact">
+			<view class="card-head">
+				<text class="section-title">{{ t.historyRooms }}</text>
+				<button class="text-btn" :loading="loading" :disabled="loading" @click="loadHomeData">{{ t.refresh }}</button>
+			</view>
+			<view v-if="historyRooms.length === 0" class="empty">{{ t.noHistory }}</view>
+			<view v-for="item in historyRooms" :key="item.roomId" class="history-swipe">
+				<view class="history-delete-action">
+					<button class="delete-history-btn" :loading="deletingHistoryRoomId === item.roomId" :disabled="deletingHistoryRoomId !== ''" @click.stop="handleDeleteHistory(item)">{{ t.deleteHistory }}</button>
+				</view>
+				<view :class="swipedHistoryRoomId === item.roomId ? 'history-row swiped' : 'history-row'" @touchstart="handleHistoryTouchStart" @touchend="handleHistoryTouchEnd(item, $event)" @click="openHistoryRoom(item)">
+					<view class="history-main">
+						<text class="history-title">{{ item.roomName }}</text>
+						<text class="history-sub">{{ getRoomStatusText(item) }} / {{ t.myScore }} {{ formatSignedScore(item.myScore) }}</text>
+					</view>
+					<text class="history-score">{{ formatSignedScore(item.myScore) }}</text>
+				</view>
+			</view>
+		</view>
+
+		<view class="card compact">
+			<text class="section-title">{{ t.mvpScope }}</text>
+			<text class="list-item">{{ t.scopeOne }}</text>
+			<text class="list-item">{{ t.scopeTwo }}</text>
+			<text class="list-item">{{ t.scopeThree }}</text>
+		</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	import { createRoom, joinRoom, getMyActiveRoom, getMyRoomHistory, leaveRoom, updateNickname, deleteRoomHistory } from '../../services/roomService.uts'
+	import { loadLocalUserProfile, saveLocalUserProfile, uploadLocalAvatar } from '../../services/userService.uts'
+	import { formatSignedScore } from '../../utils/format.uts'
+
+	const PROFILE_PROMPT_KEY = 'su_scorer_profile_prompted'
+
+	const t = {
+		eyebrow: '\u591a\u4eba\u8054\u7f51\u7248',
+		title: '\u6253\u724c\u8ba1\u5206\u5668',
+		subtitle: '\u5f00\u623f\u3001\u626b\u7801\u8fdb\u623f\u3001\u70b9\u51fb\u5934\u50cf\u7ed9\u5bf9\u65b9\u52a0\u5206\u3002',
+		nickname: '\u6211\u7684\u6635\u79f0',
+		nicknamePlaceholder: '\u8f93\u5165\u4f60\u5728\u672c\u5c40\u7684\u540d\u5b57',
+		nicknameHint: '\u9996\u6b21\u8fdb\u5165\u4f1a\u8be2\u95ee\u662f\u5426\u4f7f\u7528\u5fae\u4fe1\u8d44\u6599\uff0c\u4ec5\u7528\u4e8e\u623f\u95f4\u5185\u5c55\u793a\u3002',
+		avatarTip: '\u70b9\u51fb\u5934\u50cf\u53ef\u4ece\u76f8\u518c\u6216\u62cd\u7167\u66f4\u6362',
+		createRoom: '\u6211\u8981\u5f00\u623f',
+		joinSharedRoom: '\u52a0\u5165\u5206\u4eab\u623f\u95f4',
+		scanRoom: '\u626b\u7801\u8fdb\u623f',
+		currentRoom: '\u5f53\u524d\u623f\u95f4\u72b6\u6001',
+		enterRoom: '\u8fdb\u5165\u623f\u95f4',
+		leaveRoom: '\u9000\u51fa\u623f\u95f4',
+		historyRooms: '\u5386\u53f2\u623f\u95f4',
+		deleteHistory: '\u5220\u9664',
+		noHistory: '\u6682\u65e0\u5386\u53f2\u623f\u95f4',
+		myScore: '\u6211\u7684\u5206\u6570',
+		refresh: '\u5237\u65b0',
+		mvpScope: '\u5f53\u524d\u7248\u672c',
+		scopeOne: '\u2022 \u901a\u7528\u8f93\u8d62\u5206\uff0c\u4e0d\u7ed1\u5b9a\u5177\u4f53\u724c\u7c7b',
+		scopeTwo: '\u2022 \u6bcf\u6b21\u8bb0\u5206\uff1a\u81ea\u5df1 -X\uff0c\u5bf9\u65b9 +X',
+		scopeThree: '\u2022 \u5386\u53f2\u6d41\u6c34\u3001\u64a4\u9500\u3001\u6700\u7ec8\u6e05\u7b97\u90fd\u8d70\u623f\u95f4\u6570\u636e'
+	}
+
+	const loading = ref(false)
+	const nickname = ref('')
+	const avatarUrl = ref('')
+	const pendingRoomId = ref('')
+	const pendingRoomCode = ref('')
+	const activeRoom = ref({ room: null, player: null })
+	const historyRooms = ref([])
+	const profileReady = ref(false)
+	const autoJoinAttempted = ref(false)
+	const historyTouchStartX = ref(0)
+	const swipedHistoryRoomId = ref('')
+	const historySwipeJustChanged = ref(false)
+	const deletingHistoryRoomId = ref('')
+	const confirmingDeleteHistoryRoomId = ref('')
+
+	onLoad((options) => {
+		pendingRoomId.value = String(options.roomId || '')
+		pendingRoomCode.value = String(options.roomCode || '')
+		if (pendingRoomId.value === '' && options.scene != null) {
+			const scene = decodeURIComponent(String(options.scene))
+			const target = parseRoomTarget(scene)
+			pendingRoomId.value = target.roomId
+			pendingRoomCode.value = target.roomCode
+		}
+	})
+
+	onMounted(() => {
+		const profile = loadLocalUserProfile()
+		nickname.value = profile.nickname || ''
+		avatarUrl.value = profile.avatarUrl || ''
+		profileReady.value = true
+		const prompted = promptWechatProfileIfNeeded()
+		if (!prompted) tryAutoJoinSharedRoom()
+	})
+
+	onShow(() => {
+		loadHomeData()
+		tryAutoJoinSharedRoom()
+	})
+
+	function getNickname() {
+		const value = String(nickname.value).trim()
+		if (value.length === 0) return '\u73a9\u5bb6'
+		return value
+	}
+
+	function saveProfile() {
+		saveLocalUserProfile({
+			nickname: getNickname(),
+			avatarUrl: avatarUrl.value
+		})
+	}
+
+	function onNicknameInput(event) {
+		nickname.value = String(event.detail.value)
+		saveProfile()
+	}
+
+	function chooseAvatarFromAlbum() {
+		if (loading.value) return
+		if (deletingHistoryRoomId.value !== '') return
+		uni.chooseImage({
+			count: 1,
+			sizeType: ['compressed'],
+			sourceType: ['album', 'camera'],
+			success: (res) => {
+				const paths = res.tempFilePaths || []
+				if (paths.length === 0) return
+				loading.value = true
+				uploadLocalAvatar(paths[0]).then((fileId) => {
+					avatarUrl.value = String(fileId || paths[0])
+					saveProfile()
+					syncActiveRoomProfile()
+				}).catch((error) => {
+					showError(error)
+				}).finally(() => {
+					loading.value = false
+				})
+			}
+		})
+	}
+
+	function promptWechatProfileIfNeeded() {
+		if (nickname.value !== '' || avatarUrl.value !== '') return false
+		if (uni.getStorageSync(PROFILE_PROMPT_KEY) === '1') return false
+		uni.setStorageSync(PROFILE_PROMPT_KEY, '1')
+		uni.showModal({
+			title: '\u4f7f\u7528\u5fae\u4fe1\u8d44\u6599',
+			content: '\u662f\u5426\u4f7f\u7528\u4f60\u7684\u5fae\u4fe1\u6635\u79f0\u548c\u5934\u50cf\u4f5c\u4e3a\u623f\u95f4\u9ed8\u8ba4\u8d44\u6599\uff1f',
+			confirmText: '\u4f7f\u7528',
+			cancelText: '\u7a0d\u540e',
+			success: (res) => {
+				if (!res.confirm) {
+					tryAutoJoinSharedRoom()
+					return
+				}
+				loadWechatProfile()
+			}
+		})
+		return true
+	}
+
+	function loadWechatProfile() {
+		if (typeof uni.getUserProfile !== 'function') {
+			uni.showToast({ title: '\u5f53\u524d\u57fa\u7840\u5e93\u4e0d\u652f\u6301\uff0c\u53ef\u624b\u52a8\u586b\u5199', icon: 'none' })
+			return
+		}
+		uni.getUserProfile({
+			desc: '\u7528\u4e8e\u6253\u724c\u8ba1\u5206\u623f\u95f4\u5185\u5c55\u793a',
+			success: (res) => {
+				const userInfo = res.userInfo || {}
+				const nextName = String(userInfo.nickName || '').trim()
+				const nextAvatar = String(userInfo.avatarUrl || '')
+				if (nextName !== '') nickname.value = nextName.slice(0, 16)
+				if (nextAvatar !== '') avatarUrl.value = nextAvatar
+				saveProfile()
+				syncActiveRoomProfile()
+			},
+			fail: () => {
+				uni.showToast({ title: '\u672a\u6388\u6743\uff0c\u53ef\u624b\u52a8\u586b\u5199', icon: 'none' })
+			},
+			complete: () => {
+				tryAutoJoinSharedRoom()
+			}
+		})
+	}
+
+	function syncActiveRoomProfile() {
+		if (activeRoom.value.room == null || activeRoom.value.player == null) return
+		updateNickname({
+			roomId: activeRoom.value.room._id,
+			nickname: getNickname(),
+			avatarUrl: avatarUrl.value
+		}).then(() => {
+			loadHomeData()
+		}).catch(() => {})
+	}
+
+	function getNicknameInitial() {
+		const name = getNickname()
+		return name.substring(0, 1)
+	}
+
+	function handleCreateRoom() {
+		if (loading.value) return
+		if (deletingHistoryRoomId.value !== '') return
+		loading.value = true
+		saveProfile()
+		createRoom({
+			nickname: getNickname(),
+			avatarUrl: avatarUrl.value,
+			maxPlayers: 8
+		}).then((res) => {
+			const data = res.data || res
+			uni.navigateTo({
+				url: '/pages/room/room?roomId=' + data.roomId
+			})
+		}).catch((error) => {
+			showError(error)
+		}).finally(() => {
+			loading.value = false
+		})
+	}
+
+	function loadHomeData(force) {
+		if (deletingHistoryRoomId.value !== '' && force !== true) return
+		getMyActiveRoom().then((res) => {
+			const data = res.data || res
+			activeRoom.value = {
+				room: data.room,
+				player: data.player
+			}
+		}).catch(() => {
+			activeRoom.value = { room: null, player: null }
+		})
+
+		getMyRoomHistory({ limit: 10 }).then((res) => {
+			const data = res.data || res
+			historyRooms.value = dedupeRooms(data.rooms || [])
+		}).catch(() => {
+			historyRooms.value = []
+		})
+	}
+
+	function dedupeRooms(rooms) {
+		const seen = []
+		const result = []
+		rooms.forEach((item) => {
+			if (seen.indexOf(item.roomId) >= 0) return
+			seen.push(item.roomId)
+			result.push(item)
+		})
+		return result
+	}
+
+	function enterRoom(roomId) {
+		if (deletingHistoryRoomId.value !== '') return
+		uni.navigateTo({
+			url: '/pages/room/room?roomId=' + roomId
+		})
+	}
+
+	function openHistoryRoom(item) {
+		if (deletingHistoryRoomId.value !== '') return
+		if (historySwipeJustChanged.value) return
+		if (swipedHistoryRoomId.value !== '' && swipedHistoryRoomId.value !== item.roomId) {
+			swipedHistoryRoomId.value = ''
+			return
+		}
+		if (swipedHistoryRoomId.value === item.roomId) return
+		if (item.roomStatus === 'playing' && item.playerStatus === 'active') {
+			enterRoom(item.roomId)
+			return
+		}
+		uni.navigateTo({
+			url: '/pages/settlement/settlement?roomId=' + item.roomId
+		})
+	}
+
+	function handleHistoryTouchStart(event) {
+		const touches = event.changedTouches || event.touches || []
+		if (touches.length === 0) return
+		historyTouchStartX.value = Number(touches[0].clientX || 0)
+	}
+
+	function handleHistoryTouchEnd(item, event) {
+		const touches = event.changedTouches || []
+		if (touches.length === 0) return
+		const endX = Number(touches[0].clientX || 0)
+		const deltaX = endX - historyTouchStartX.value
+		if (deltaX < -36) {
+			swipedHistoryRoomId.value = item.roomId
+			markHistorySwipeChanged()
+			return
+		}
+		if (deltaX > 24) {
+			swipedHistoryRoomId.value = ''
+			markHistorySwipeChanged()
+		}
+	}
+
+	function markHistorySwipeChanged() {
+		historySwipeJustChanged.value = true
+		setTimeout(() => {
+			historySwipeJustChanged.value = false
+		}, 260)
+	}
+
+	function handleDeleteHistory(item) {
+		if (loading.value) return
+		if (deletingHistoryRoomId.value !== '') return
+		if (confirmingDeleteHistoryRoomId.value !== '') return
+		confirmingDeleteHistoryRoomId.value = item.roomId
+		uni.showModal({
+			title: '\u5220\u9664\u5386\u53f2',
+			content: '\u786e\u5b9a\u5220\u9664\u8fd9\u6761\u623f\u95f4\u5386\u53f2\u5417\uff1f\u5982\u679c\u623f\u95f4\u5df2\u65e0\u5176\u4ed6\u73a9\u5bb6\u5173\u8054\uff0c\u6570\u636e\u5e93\u4e2d\u7684\u623f\u95f4\u548c\u6d41\u6c34\u4e5f\u4f1a\u4e00\u5e76\u5220\u9664\u3002',
+			confirmText: '\u5220\u9664',
+			confirmColor: '#ff3b30',
+			success: (res) => {
+				if (!res.confirm) return
+				deletingHistoryRoomId.value = item.roomId
+				deleteRoomHistory({ roomId: item.roomId }).then(() => {
+					swipedHistoryRoomId.value = ''
+					historyRooms.value = historyRooms.value.filter((room) => room.roomId !== item.roomId)
+					loadHomeData(true)
+				}).catch((error) => {
+					showDeleteHistoryError(error)
+				}).finally(() => {
+					deletingHistoryRoomId.value = ''
+				})
+			},
+			complete: () => {
+				confirmingDeleteHistoryRoomId.value = ''
+			}
+		})
+	}
+
+	function handleLeaveActiveRoom() {
+		if (deletingHistoryRoomId.value !== '') return
+		if (activeRoom.value.room == null) return
+		uni.showModal({
+			title: '\u9000\u51fa\u623f\u95f4',
+			content: '\u9000\u51fa\u540e\u9996\u9875\u4e0d\u518d\u4fdd\u7559\u5f53\u524d\u623f\u95f4\uff0c\u5386\u53f2\u8bb0\u5f55\u4ecd\u4fdd\u7559\u3002',
+			success: (res) => {
+				if (!res.confirm) return
+				loading.value = true
+				leaveRoom({ roomId: activeRoom.value.room._id }).then(() => {
+					loadHomeData()
+				}).catch((error) => {
+					showError(error)
+				}).finally(() => {
+					loading.value = false
+				})
+			}
+		})
+	}
+
+	function handleScanRoom() {
+		if (deletingHistoryRoomId.value !== '') return
+		saveProfile()
+		uni.scanCode({
+			onlyFromCamera: false,
+			success: (res) => {
+				const target = parseRoomTarget(String(res.result || ''))
+				if (target.roomId === '' && target.roomCode === '') {
+					uni.showToast({ title: '\u65e0\u6548\u623f\u95f4\u7801', icon: 'none' })
+					return
+				}
+				loading.value = true
+				joinRoom({
+					roomId: target.roomId,
+					roomCode: target.roomCode,
+					nickname: getNickname(),
+					avatarUrl: avatarUrl.value
+				}).then((joinRes) => {
+					const data = joinRes.data || joinRes
+					uni.navigateTo({
+						url: '/pages/room/room?roomId=' + data.roomId
+					})
+				}).catch((error) => {
+					showError(error)
+				}).finally(() => {
+					loading.value = false
+				})
+			}
+		})
+	}
+
+	function handleJoinSharedRoom() {
+		if (deletingHistoryRoomId.value !== '') return
+		if (pendingRoomId.value === '' && pendingRoomCode.value === '') return
+		loading.value = true
+		saveProfile()
+		joinRoom({
+			roomId: pendingRoomId.value,
+			roomCode: pendingRoomCode.value,
+			nickname: getNickname(),
+			avatarUrl: avatarUrl.value
+		}).then((joinRes) => {
+			const data = joinRes.data || joinRes
+			uni.navigateTo({
+				url: '/pages/room/room?roomId=' + data.roomId
+			})
+		}).catch((error) => {
+			showError(error)
+		}).finally(() => {
+			loading.value = false
+		})
+	}
+
+	function tryAutoJoinSharedRoom() {
+		if (!profileReady.value) return
+		if (autoJoinAttempted.value) return
+		if (loading.value) return
+		if (pendingRoomId.value === '' && pendingRoomCode.value === '') return
+
+		autoJoinAttempted.value = true
+		handleJoinSharedRoom()
+	}
+
+	function parseRoomTarget(raw) {
+		const result = { roomId: '', roomCode: '' }
+		if (raw.indexOf('roomId=') >= 0) {
+			const parts = raw.split('roomId=')
+			result.roomId = parts[1].split('&')[0]
+			return result
+		}
+		if (raw.indexOf('roomCode=') >= 0) {
+			const parts = raw.split('roomCode=')
+			result.roomCode = parts[1].split('&')[0]
+			return result
+		}
+		result.roomCode = raw
+		return result
+	}
+
+	function showError(error) {
+		uni.showToast({
+			title: String(error.message || error || '\u64cd\u4f5c\u5931\u8d25'),
+			icon: 'none'
+		})
+	}
+
+	function showDeleteHistoryError(error) {
+		const message = String(error.message || error || '')
+		if (message.indexOf('ACTIVE_ROOM_CANNOT_DELETE') >= 0 || message.indexOf('leave room before deleting') >= 0 || message.indexOf('\u5148\u9000\u51fa\u623f\u95f4') >= 0) {
+			uni.showModal({
+				title: '\u8b66\u793a\uff1a\u623f\u95f4\u4ecd\u5728\u8fdb\u884c',
+				content: '\u4f60\u8fd8\u5728\u8fd9\u4e2a\u623f\u95f4\u4e2d\uff0c\u4e0d\u80fd\u76f4\u63a5\u5220\u9664\u6b63\u5728\u8fdb\u884c\u7684\u623f\u95f4\u5386\u53f2\u3002\u8bf7\u5148\u8fdb\u5165\u623f\u95f4\u5e76\u70b9\u51fb\u201c\u9000\u51fa\u201d\uff0c\u7136\u540e\u518d\u5220\u9664\u8fd9\u6761\u5386\u53f2\u8bb0\u5f55\u3002',
+				confirmText: '\u6211\u77e5\u9053\u4e86',
+				confirmColor: '#ff3b30',
+				showCancel: false
+			})
+			return
+		}
+		showError(error)
+	}
+
+	function getRoomStatusText(item) {
+		if (item.roomStatus === 'finished') return '\u5df2\u7ed3\u675f'
+		if (item.playerStatus === 'left') return '\u5df2\u9000\u51fa'
+		if (item.playerStatus === 'kicked') return '\u5df2\u88ab\u79fb\u51fa'
+		return '\u8fdb\u884c\u4e2d'
+	}
+</script>
+
+<style>
+	.page {
+		min-height: 100vh;
+		padding: 28px 16px 32px;
+		background: #f2f2f7;
+	}
+
+	.hero {
+		padding: 20px 2px 24px;
+	}
+
+	.eyebrow {
+		display: block;
+		color: #8e8e93;
+		font-size: 13px;
+		margin-bottom: 8px;
+		font-weight: 700;
+	}
+
+	.title {
+		display: block;
+		color: #1c1c1e;
+		font-size: 34px;
+		font-weight: 900;
+		line-height: 42px;
+	}
+
+	.subtitle {
+		display: block;
+		margin-top: 10px;
+		color: #6e6e73;
+		font-size: 15px;
+		line-height: 24px;
+	}
+
+	.card {
+		background: #ffffff;
+		border: 1px solid #e5e5ea;
+		border-radius: 8px;
+		padding: 18px;
+		margin-bottom: 14px;
+		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.045);
+	}
+
+	.card.compact {
+		margin-top: 18px;
+	}
+
+	.card-head,
+	.inline-actions,
+	.history-row {
+		display: flex;
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+	}
+
+	.label,
+	.section-title {
+		display: block;
+		color: #1c1c1e;
+		font-size: 16px;
+		font-weight: 800;
+		margin-bottom: 10px;
+	}
+
+	.input {
+		height: 46px;
+		border: 1px solid #d1d1d6;
+		border-radius: 8px;
+		padding: 0 12px;
+		background: #f9f9fb;
+		color: #1c1c1e;
+		font-size: 15px;
+	}
+
+	.profile-row {
+		display: flex;
+		flex-direction: row;
+		align-items: center;
+		gap: 12px;
+	}
+
+	.profile-avatar {
+		width: 60px;
+		height: 60px;
+		border-radius: 30px;
+		background: #e5e5ea;
+		border: 2px solid #ffffff;
+		flex-shrink: 0;
+		box-shadow: 0 8px 18px rgba(0, 122, 255, 0.12);
+	}
+
+	.empty-avatar {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+	}
+
+	.avatar-text {
+		color: #007aff;
+		font-size: 22px;
+		font-weight: 900;
+	}
+
+	.profile-main {
+		flex: 1;
+	}
+
+	.avatar-tip {
+		display: block;
+		color: #007aff;
+		font-size: 12px;
+		font-weight: 700;
+		margin-top: 7px;
+	}
+
+	.hint,
+	.list-item {
+		display: block;
+		color: #6e6e73;
+		font-size: 13px;
+		line-height: 21px;
+		margin-top: 8px;
+	}
+
+	.room-name {
+		display: block;
+		color: #1c1c1e;
+		font-size: 18px;
+		font-weight: 800;
+		margin-top: 4px;
+	}
+
+	.inline-actions {
+		gap: 10px;
+		margin-top: 12px;
+	}
+
+	.compact-btn {
+		flex: 1;
+		height: 40px;
+		font-size: 14px;
+	}
+
+	.danger-btn {
+		background: #ff3b30;
+		color: #ffffff;
+		border-radius: 8px;
+		font-weight: 700;
+	}
+
+	.text-btn {
+		height: 30px;
+		padding: 0 8px;
+		background: #f2f2f7;
+		color: #007aff;
+		border-radius: 8px;
+		font-size: 12px;
+	}
+
+	.empty {
+		color: #8e8e93;
+		font-size: 13px;
+		padding: 10px 0;
+	}
+
+	.history-swipe {
+		position: relative;
+		overflow: hidden;
+		border-top: 1px solid #e5e5ea;
+	}
+
+	.history-delete-action {
+		position: absolute;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		width: 76px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		background: #ff3b30;
+	}
+
+	.history-row {
+		position: relative;
+		z-index: 1;
+		padding: 13px 0;
+		background: #ffffff;
+		transform: translateX(0);
+		transition-property: transform;
+		transition-duration: 180ms;
+		transition-timing-function: ease-out;
+	}
+
+	.history-row.swiped {
+		transform: translateX(-76px);
+	}
+
+	.history-main {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.history-title {
+		display: block;
+		color: #1c1c1e;
+		font-size: 15px;
+		font-weight: 800;
+	}
+
+	.history-sub {
+		display: block;
+		margin-top: 4px;
+		color: #8e8e93;
+		font-size: 12px;
+	}
+
+	.history-score {
+		color: #007aff;
+		font-size: 17px;
+		font-weight: 900;
+		margin-left: 8px;
+	}
+
+	.delete-history-btn {
+		width: 76px;
+		height: 100%;
+		margin: 0;
+		padding: 0;
+		border-radius: 0;
+		background: #ff3b30;
+		color: #ffffff;
+		font-size: 14px;
+		font-weight: 700;
+	}
+
+	.actions {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+
+	.primary-btn,
+	.secondary-btn {
+		height: 48px;
+		border-radius: 8px;
+		font-size: 16px;
+		font-weight: 800;
+	}
+
+	.primary-btn {
+		background: #007aff;
+		color: #ffffff;
+		box-shadow: 0 10px 22px rgba(0, 122, 255, 0.2);
+	}
+
+	.secondary-btn {
+		background: #ffffff;
+		color: #007aff;
+		border: 1px solid #c7c7cc;
+	}
+</style>

@@ -1,0 +1,12 @@
+import { callCloudFunction, createClientRequestId } from './cloudService.uts'
+
+export function addScore(payload) {
+	const data = Object.assign({}, payload, {
+		clientRequestId: payload.clientRequestId || createClientRequestId('score')
+	})
+	return callCloudFunction('addScore', data)
+}
+
+export function revokeLastScore(payload) {
+	return callCloudFunction('revokeLastScore', payload)
+}

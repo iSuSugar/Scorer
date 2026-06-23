@@ -1,0 +1,81 @@
+let wxCloudInitialized = false
+const WX_CLOUD_ENV = 'cloud1-4gj9n58uc97f2f67'
+const CLOUD_CALL_TIMEOUT = 10000
+
+export function callCloudFunction(name, data) {
+	return new Promise((resolve, reject) => {
+		let settled = false
+		const timer = setTimeout(() => {
+			if (settled) return
+			settled = true
+			reject(new Error('cloud function timeout: ' + name + '. Check env, upload status and database collections.'))
+		}, CLOUD_CALL_TIMEOUT)
+
+		function finishResolve(result) {
+			if (settled) return
+			settled = true
+			clearTimeout(timer)
+			resolve(result)
+		}
+
+		function finishReject(error) {
+			if (settled) return
+			settled = true
+			clearTimeout(timer)
+			reject(error)
+		}
+
+		if (typeof wx !== 'undefined' && wx.cloud != null) {
+			ensureWxCloudInitialized()
+			wx.cloud.callFunction({
+				name,
+				data,
+				success: (res) => {
+					handleCloudResult(res.result, finishResolve, finishReject)
+				},
+				fail: (error) => {
+					finishReject(new Error('cloud function failed: ' + name + '. ' + String(error.errMsg || error.message || error)))
+				}
+			})
+			return
+		}
+
+		if (typeof uniCloud !== 'undefined') {
+			uniCloud.callFunction({
+				name,
+				data,
+				success: (res) => {
+					handleCloudResult(res.result, finishResolve, finishReject)
+				},
+				fail: (error) => {
+					finishReject(new Error('uniCloud function failed: ' + name + '. ' + String(error.errMsg || error.message || error)))
+				}
+			})
+			return
+		}
+
+		finishReject(new Error('cloud function client is not configured'))
+	})
+}
+
+function ensureWxCloudInitialized() {
+	if (wxCloudInitialized) return
+	wx.cloud.init({
+		env: WX_CLOUD_ENV,
+		traceUser: true
+	})
+	wxCloudInitialized = true
+}
+
+function handleCloudResult(result, resolve, reject) {
+	if (result != null && result.ok === false) {
+		reject(new Error(result.message || result.errorCode || 'cloud function failed'))
+		return
+	}
+	resolve(result)
+}
+
+export function createClientRequestId(prefix) {
+	const randomPart = Math.random().toString(36).substring(2, 10)
+	return String(prefix || 'req') + '_' + Date.now() + '_' + randomPart
+}

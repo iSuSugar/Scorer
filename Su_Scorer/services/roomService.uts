@@ -1,0 +1,49 @@
+import { callCloudFunction } from './cloudService.uts'
+
+export function createRoom(payload) {
+	return callCloudFunction('createRoom', payload)
+}
+
+export function joinRoom(payload) {
+	return callCloudFunction('joinRoom', payload)
+}
+
+export function updateNickname(payload) {
+	return callCloudFunction('updateNickname', payload)
+}
+
+export function finishRoom(payload) {
+	return callCloudFunction('finishRoom', payload)
+}
+
+export function getRoomSnapshot(payload) {
+	return callCloudFunction('getRoomSnapshot', payload)
+}
+
+export function leaveRoom(payload) {
+	return callCloudFunction('leaveRoom', payload)
+}
+
+export function kickPlayer(payload) {
+	return callCloudFunction('kickPlayer', payload)
+}
+
+export function getMyActiveRoom() {
+	return callCloudFunction('getMyActiveRoom', {})
+}
+
+export function getMyRoomHistory(payload) {
+	return callCloudFunction('getMyRoomHistory', payload || {})
+}
+
+export function getRoomQrCode(payload) {
+	return callCloudFunction('getRoomQrCode', payload)
+}
+
+export function updateRoomName(payload) {
+	return callCloudFunction('updateRoomName', payload)
+}
+
+export function deleteRoomHistory(payload) {
+	return callCloudFunction('deleteRoomHistory', payload)
+}

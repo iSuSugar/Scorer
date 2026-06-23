@@ -1,0 +1,901 @@
+<template>
+	<view class="page">
+		<view class="topbar">
+			<view class="room-head">
+				<text class="eyebrow">{{ t.room }}</text>
+				<text class="title">{{ room.name || room.roomCode || roomId }}</text>
+			</view>
+			<view class="top-actions">
+				<button v-if="isOwner" class="small-btn" @click="openRenameRoom">{{ t.renameRoom }}</button>
+				<button class="small-btn" @click="showQrCode">{{ t.qrCode }}</button>
+				<button class="small-btn share-btn" open-type="share">{{ t.share }}</button>
+			</view>
+		</view>
+
+		<view class="summary">
+			<view class="summary-item">
+				<text class="summary-label">{{ t.players }}</text>
+				<text class="summary-value">{{ activePlayerCount }}</text>
+			</view>
+			<view class="summary-item">
+				<text class="summary-label">{{ t.logs }}</text>
+				<text class="summary-value">{{ logs.length }}</text>
+			</view>
+			<view class="summary-item">
+				<text class="summary-label">{{ t.total }}</text>
+				<text :class="scoreTotal === 0 ? 'summary-value ok' : 'summary-value bad'">{{ formatScore(scoreTotal) }}</text>
+			</view>
+		</view>
+
+		<view class="section">
+			<view class="section-head">
+				<text class="section-title">{{ t.scoreboard }}</text>
+				<button v-if="isOwner" class="link-btn" @click="handleFinishRoom">{{ t.finish }}</button>
+			</view>
+			<view v-if="players.length === 0" class="empty">{{ t.loading }}</view>
+			<view class="player-grid">
+				<view v-for="player in rankedPlayers" :key="player.openId" class="player-card" @click="handlePlayerTap(player)">
+					<image v-if="player.avatarUrl != null && player.avatarUrl !== ''" :class="player.openId === currentOpenId ? 'avatar avatar-image mine' : 'avatar avatar-image'" :src="player.avatarUrl" mode="aspectFill"></image>
+					<view v-else :class="player.openId === currentOpenId ? 'avatar mine' : 'avatar'">
+						<text class="avatar-text">{{ getInitials(player.nickname) }}</text>
+					</view>
+					<text class="player-name">{{ player.nickname }}</text>
+					<text v-if="player.openId === currentOpenId" class="tag">{{ t.me }}</text>
+					<text v-else-if="player.role === 'owner'" class="tag">{{ t.owner }}</text>
+					<text v-if="player.status === 'left'" class="tag muted">{{ t.left }}</text>
+					<text v-if="player.status === 'kicked'" class="tag muted">{{ t.kicked }}</text>
+					<text :class="player.score >= 0 ? 'score positive' : 'score negative'">{{ formatSignedScore(player.score) }}</text>
+				</view>
+			</view>
+		</view>
+
+		<view class="section">
+			<view class="section-head">
+				<text class="section-title">{{ t.history }}</text>
+				<button v-if="isOwner && logs.length > 0" class="link-btn danger" @click="handleRevoke">{{ t.revoke }}</button>
+			</view>
+			<view v-if="activeLogs.length === 0" class="empty">{{ t.noLogs }}</view>
+			<view v-for="log in activeLogs" :key="log._id" class="log-row">
+				<view class="log-main">
+					<text class="log-text">{{ getPlayerName(log.fromOpenId) }} {{ t.give }} {{ getPlayerName(log.toOpenId) }} +{{ formatScore(log.points) }}</text>
+					<text class="log-sub">{{ formatTime(log.createdAt) }}</text>
+				</view>
+				<text v-if="log.revoked" class="revoked">{{ t.revoked }}</text>
+			</view>
+		</view>
+
+		<view class="bottom-actions">
+			<button class="danger-btn" :loading="submitting" :disabled="submitting || !canOperate" @click="handleLeaveRoom">{{ t.leave }}</button>
+			<button class="secondary-btn" @click="refreshRoom">{{ t.refresh }}</button>
+			<button class="primary-btn" @click="goSettlement">{{ t.settlement }}</button>
+		</view>
+
+		<view v-if="playerActionVisible" class="mask">
+			<view class="dialog">
+				<text class="dialog-title">{{ selectedPlayer.nickname }}</text>
+				<text class="dialog-desc">{{ t.ownerActionDesc }}</text>
+				<view class="dialog-actions">
+					<button class="secondary-btn" @click="openScoreDialogFromAction">{{ t.addScore }}</button>
+					<button class="danger-btn" :loading="submitting" :disabled="submitting" @click="handleKickPlayer">{{ t.kick }}</button>
+				</view>
+				<button class="plain-btn" @click="playerActionVisible = false">{{ t.cancel }}</button>
+			</view>
+		</view>
+
+		<view v-if="scoreDialogVisible" class="mask">
+			<view class="dialog">
+				<text class="dialog-title">{{ t.addScore }}</text>
+				<text class="dialog-desc">{{ t.addScoreDesc }} {{ selectedPlayer.nickname }}</text>
+				<view class="quick-score-row">
+					<button v-for="point in quickPoints" :key="point" class="quick-score-btn" @click="setQuickPoints(point)">+{{ point }}</button>
+				</view>
+				<input class="input" type="digit" maxlength="6" :value="pointsText" :placeholder="t.pointsPlaceholder" @input="onPointsInput" />
+				<text class="input-help">{{ t.pointsLimit }}</text>
+				<view class="dialog-actions">
+					<button class="secondary-btn" @click="scoreDialogVisible = false">{{ t.cancel }}</button>
+					<button class="primary-btn" :loading="submitting" :disabled="submitting" @click="submitScore">{{ t.confirm }}</button>
+				</view>
+			</view>
+		</view>
+
+		<view v-if="nameDialogVisible" class="mask">
+			<view class="dialog">
+				<text class="dialog-title">{{ t.editName }}</text>
+				<input class="input" :value="nicknameText" maxlength="16" @input="onNicknameInput" />
+				<view class="dialog-actions">
+					<button class="secondary-btn" @click="nameDialogVisible = false">{{ t.cancel }}</button>
+					<button class="primary-btn" :loading="submitting" :disabled="submitting" @click="submitNickname">{{ t.confirm }}</button>
+				</view>
+			</view>
+		</view>
+
+		<view v-if="qrDialogVisible" class="mask">
+			<view class="dialog">
+				<text class="dialog-title">{{ t.roomQrCode }}</text>
+				<text class="dialog-desc">{{ t.roomQrCodeDesc }}</text>
+				<image v-if="qrCodeUrl !== ''" class="qr-image" :src="qrCodeUrl" mode="aspectFit" @click="previewQrCode"></image>
+				<view v-else class="qr-loading">{{ t.loading }}</view>
+				<view class="dialog-actions">
+					<button class="secondary-btn" @click="qrDialogVisible = false">{{ t.cancel }}</button>
+					<button class="primary-btn" :loading="submitting" :disabled="submitting" @click="showQrCode">{{ t.refresh }}</button>
+				</view>
+			</view>
+		</view>
+
+		<view v-if="roomNameDialogVisible" class="mask">
+			<view class="dialog">
+				<text class="dialog-title">{{ t.renameRoom }}</text>
+				<input class="input" :value="roomNameText" maxlength="24" @input="onRoomNameInput" />
+				<view class="dialog-actions">
+					<button class="secondary-btn" @click="roomNameDialogVisible = false">{{ t.cancel }}</button>
+					<button class="primary-btn" :loading="submitting" :disabled="submitting" @click="submitRoomName">{{ t.confirm }}</button>
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	import { login } from '../../services/userService.uts'
+	import { getRoomSnapshot, updateNickname, finishRoom, leaveRoom, kickPlayer, getRoomQrCode, updateRoomName } from '../../services/roomService.uts'
+	import { addScore, revokeLastScore } from '../../services/scoreService.uts'
+	import { formatScore, formatSignedScore, getInitials, formatTime } from '../../utils/format.uts'
+	import { getScoreTotal } from '../../utils/settlement.uts'
+
+	const t = {
+		room: '\u623f\u95f4',
+		share: '\u5fae\u4fe1\u7fa4\u9080\u8bf7',
+		renameRoom: '\u6539\u540d',
+		qrCode: '\u4e8c\u7ef4\u7801',
+		roomQrCode: '\u623f\u95f4\u4e8c\u7ef4\u7801',
+		roomQrCodeDesc: '\u8ba9\u73a9\u5bb6\u626b\u7801\u8fdb\u5165\u8fd9\u4e2a\u623f\u95f4\u3002',
+		players: '\u73a9\u5bb6',
+		logs: '\u6d41\u6c34',
+		total: '\u603b\u5206',
+		scoreboard: '\u5b9e\u65f6\u8bb0\u5206',
+		finish: '\u7ed3\u675f',
+		loading: '\u52a0\u8f7d\u4e2d',
+		me: '\u6211',
+		owner: '\u623f\u4e3b',
+		left: '\u5df2\u9000\u51fa',
+		kicked: '\u5df2\u79fb\u51fa',
+		history: '\u5386\u53f2\u8bb0\u5f55',
+		revoke: '\u64a4\u9500\u6700\u540e\u4e00\u7b14',
+		noLogs: '\u6682\u65e0\u8bb0\u5206\u6d41\u6c34',
+		give: '\u7ed9',
+		revoked: '\u5df2\u64a4\u9500',
+		refresh: '\u5237\u65b0',
+		settlement: '\u6e05\u7b97',
+		addScore: '\u7ed9\u5bf9\u65b9\u52a0\u5206',
+		addScoreDesc: '\u6536\u5206\u73a9\u5bb6\uff1a',
+		pointsPlaceholder: '\u8f93\u5165\u5206\u6570',
+		pointsLimit: '\u5355\u6b21\u6700\u591a\u52a0 100000 \u5206',
+		cancel: '\u53d6\u6d88',
+		confirm: '\u786e\u8ba4',
+		editName: '\u4fee\u6539\u6635\u79f0'
+		,
+		leave: '\u9000\u51fa',
+		kick: '\u8e22\u51fa',
+		ownerActionDesc: '\u623f\u4e3b\u53ef\u4ee5\u7ed9\u8be5\u73a9\u5bb6\u52a0\u5206\uff0c\u6216\u5c06\u5176\u79fb\u51fa\u623f\u95f4\u3002'
+	}
+
+	const roomId = ref('')
+	const currentOpenId = ref('')
+	const room = ref({})
+	const players = ref([])
+	const logs = ref([])
+	const timerId = ref(0)
+	const submitting = ref(false)
+	const scoreDialogVisible = ref(false)
+	const nameDialogVisible = ref(false)
+	const playerActionVisible = ref(false)
+	const qrDialogVisible = ref(false)
+	const roomNameDialogVisible = ref(false)
+	const selectedPlayer = ref({})
+	const pointsText = ref('')
+	const nicknameText = ref('')
+	const roomNameText = ref('')
+	const quickPoints = ref([1, 2, 3, 4, 5, 10])
+	const qrCodeUrl = ref('')
+	const maxScorePoints = 100000
+
+	const rankedPlayers = computed(() => {
+		const list = players.value.slice()
+		list.sort((a, b) => {
+			if (b.score !== a.score) return b.score - a.score
+			return a.joinedAt - b.joinedAt
+		})
+		return list
+	})
+
+	const activeLogs = computed(() => {
+		const list = logs.value.slice()
+		list.sort((a, b) => b.seq - a.seq)
+		return list
+	})
+
+	const scoreTotal = computed(() => getScoreTotal(players.value))
+
+	const activePlayerCount = computed(() => {
+		return players.value.filter((player) => player.status === 'active').length
+	})
+
+	const currentPlayer = computed(() => {
+		return players.value.find((player) => player.openId === currentOpenId.value) || null
+	})
+
+	const canOperate = computed(() => {
+		return room.value.status === 'playing' && currentPlayer.value != null && currentPlayer.value.status === 'active'
+	})
+
+	const isOwner = computed(() => {
+		return room.value.ownerOpenId === currentOpenId.value
+	})
+
+	onLoad((options) => {
+		roomId.value = String(options.roomId || '')
+		initRoom()
+	})
+
+	onUnload(() => {
+		stopPolling()
+	})
+
+	onShareAppMessage(() => {
+		return {
+			title: '\u52a0\u5165\u6211\u7684\u6253\u724c\u8ba1\u5206\u623f',
+			path: '/pages/index/index?roomId=' + roomId.value
+		}
+	})
+
+	function initRoom() {
+		login().then((res) => {
+			const data = res.data || res
+			currentOpenId.value = data.openId
+			refreshRoom()
+			startPolling()
+		}).catch((error) => {
+			showError(error)
+		})
+	}
+
+	function refreshRoom() {
+		if (roomId.value === '') return
+		getRoomSnapshot({
+			roomId: roomId.value,
+			logLimit: 80
+		}).then((res) => {
+			const data = res.data || res
+			room.value = data.room || {}
+			players.value = data.players || []
+			logs.value = data.logs || []
+		}).catch((error) => {
+			showError(error)
+		})
+	}
+
+	function startPolling() {
+		stopPolling()
+		timerId.value = setInterval(() => {
+			refreshRoom()
+		}, 3000)
+	}
+
+	function stopPolling() {
+		if (timerId.value !== 0) {
+			clearInterval(timerId.value)
+			timerId.value = 0
+		}
+	}
+
+	function handlePlayerTap(player) {
+		if (player.openId === currentOpenId.value) {
+			if (player.status !== 'active') return
+			nicknameText.value = player.nickname
+			nameDialogVisible.value = true
+			return
+		}
+		if (!canOperate.value || player.status !== 'active') return
+		selectedPlayer.value = player
+		if (isOwner.value) {
+			playerActionVisible.value = true
+			return
+		}
+		openScoreDialog()
+	}
+
+	function openScoreDialog() {
+		pointsText.value = ''
+		scoreDialogVisible.value = true
+	}
+
+	function openScoreDialogFromAction() {
+		playerActionVisible.value = false
+		openScoreDialog()
+	}
+
+	function onPointsInput(event) {
+		pointsText.value = String(event.detail.value)
+	}
+
+	function setQuickPoints(points) {
+		pointsText.value = String(points)
+	}
+
+	function onNicknameInput(event) {
+		nicknameText.value = String(event.detail.value)
+	}
+
+	function submitScore() {
+		const points = Number(pointsText.value)
+		if (isNaN(points) || points <= 0) {
+			uni.showToast({ title: '\u8bf7\u8f93\u5165\u6b63\u6570', icon: 'none' })
+			return
+		}
+		if (points > maxScorePoints) {
+			uni.showToast({ title: '\u5355\u6b21\u6700\u591a\u52a0 100000 \u5206', icon: 'none' })
+			return
+		}
+		submitting.value = true
+		addScore({
+			roomId: roomId.value,
+			toOpenId: selectedPlayer.value.openId,
+			points
+		}).then(() => {
+			scoreDialogVisible.value = false
+			refreshRoom()
+		}).catch((error) => {
+			showError(error)
+		}).finally(() => {
+			submitting.value = false
+		})
+	}
+
+	function handleLeaveRoom() {
+		uni.showModal({
+			title: '\u9000\u51fa\u623f\u95f4',
+			content: '\u9000\u51fa\u540e\u4f60\u4e0d\u80fd\u7ee7\u7eed\u8bb0\u5206\uff0c\u4f46\u5386\u53f2\u548c\u6e05\u7b97\u4f1a\u4fdd\u7559\u4f60\u7684\u5206\u6570\u3002',
+			success: (res) => {
+				if (!res.confirm) return
+				submitting.value = true
+				leaveRoom({ roomId: roomId.value }).then(() => {
+					stopPolling()
+					uni.reLaunch({ url: '/pages/index/index' })
+				}).catch((error) => {
+					showError(error)
+				}).finally(() => {
+					submitting.value = false
+				})
+			}
+		})
+	}
+
+	function handleKickPlayer() {
+		uni.showModal({
+			title: '\u8e22\u51fa\u73a9\u5bb6',
+			content: '\u786e\u5b9a\u5c06 ' + selectedPlayer.value.nickname + ' \u79fb\u51fa\u623f\u95f4\u5417\uff1f\u5386\u53f2\u548c\u6e05\u7b97\u4ecd\u4fdd\u7559\u3002',
+			success: (res) => {
+				if (!res.confirm) return
+				submitting.value = true
+				kickPlayer({
+					roomId: roomId.value,
+					targetOpenId: selectedPlayer.value.openId
+				}).then(() => {
+					playerActionVisible.value = false
+					refreshRoom()
+				}).catch((error) => {
+					showError(error)
+				}).finally(() => {
+					submitting.value = false
+				})
+			}
+		})
+	}
+
+	function submitNickname() {
+		const name = String(nicknameText.value).trim()
+		if (name.length === 0) {
+			uni.showToast({ title: '\u6635\u79f0\u4e0d\u80fd\u4e3a\u7a7a', icon: 'none' })
+			return
+		}
+		submitting.value = true
+		updateNickname({
+			roomId: roomId.value,
+			nickname: name
+		}).then(() => {
+			nameDialogVisible.value = false
+			refreshRoom()
+		}).catch((error) => {
+			showError(error)
+		}).finally(() => {
+			submitting.value = false
+		})
+	}
+
+	function handleRevoke() {
+		uni.showModal({
+			title: '\u64a4\u9500\u786e\u8ba4',
+			content: '\u53ea\u4f1a\u64a4\u9500\u6700\u540e\u4e00\u7b14\u6709\u6548\u8bb0\u5206',
+			success: (res) => {
+				if (res.confirm) {
+					revokeLastScore({ roomId: roomId.value }).then(() => {
+						refreshRoom()
+					}).catch((error) => {
+						showError(error)
+					})
+				}
+			}
+		})
+	}
+
+	function handleFinishRoom() {
+		uni.showModal({
+			title: '\u7ed3\u675f\u623f\u95f4',
+			content: '\u7ed3\u675f\u540e\u4e0d\u80fd\u7ee7\u7eed\u8bb0\u5206',
+			success: (res) => {
+				if (res.confirm) {
+					finishRoom({ roomId: roomId.value }).then(() => {
+						goSettlement()
+					}).catch((error) => {
+						showError(error)
+					})
+				}
+			}
+		})
+	}
+
+	function goSettlement() {
+		uni.navigateTo({
+			url: '/pages/settlement/settlement?roomId=' + roomId.value
+		})
+	}
+
+	function showQrCode() {
+		qrDialogVisible.value = true
+		submitting.value = true
+		getRoomQrCode({ roomId: roomId.value }).then((res) => {
+			const data = res.data || res
+			qrCodeUrl.value = data.tempFileURL || ''
+			if (qrCodeUrl.value === '') {
+				uni.showToast({ title: '\u4e8c\u7ef4\u7801\u751f\u6210\u5931\u8d25', icon: 'none' })
+			}
+		}).catch((error) => {
+			showError(error)
+		}).finally(() => {
+			submitting.value = false
+		})
+	}
+
+	function openRenameRoom() {
+		roomNameText.value = String(room.value.name || '')
+		roomNameDialogVisible.value = true
+	}
+
+	function onRoomNameInput(event) {
+		roomNameText.value = String(event.detail.value)
+	}
+
+	function submitRoomName() {
+		const name = String(roomNameText.value).trim()
+		if (name.length === 0) {
+			uni.showToast({ title: '\u623f\u95f4\u540d\u4e0d\u80fd\u4e3a\u7a7a', icon: 'none' })
+			return
+		}
+		submitting.value = true
+		updateRoomName({
+			roomId: roomId.value,
+			name
+		}).then(() => {
+			roomNameDialogVisible.value = false
+			refreshRoom()
+		}).catch((error) => {
+			showError(error)
+		}).finally(() => {
+			submitting.value = false
+		})
+	}
+
+	function previewQrCode() {
+		if (qrCodeUrl.value === '') return
+		uni.previewImage({
+			urls: [qrCodeUrl.value],
+			current: qrCodeUrl.value
+		})
+	}
+
+	function getPlayerName(openId) {
+		const player = players.value.find((item) => item.openId === openId)
+		if (player == null) return '\u672a\u77e5\u73a9\u5bb6'
+		return player.nickname
+	}
+
+	function showError(error) {
+		uni.showToast({
+			title: String(error.message || error || '\u64cd\u4f5c\u5931\u8d25'),
+			icon: 'none'
+		})
+	}
+</script>
+
+<style>
+	.page {
+		min-height: 100vh;
+		padding: 16px;
+		background: #f2f2f7;
+	}
+
+	.topbar,
+	.section-head,
+	.summary,
+	.dialog-actions,
+	.bottom-actions {
+		display: flex;
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+	}
+
+	.topbar {
+		flex-direction: column;
+		align-items: stretch;
+		justify-content: flex-start;
+		padding: 14px 0 4px;
+	}
+
+	.room-head {
+		width: 100%;
+	}
+
+	.eyebrow {
+		display: block;
+		color: #8e8e93;
+		font-size: 12px;
+		font-weight: 700;
+	}
+
+	.title {
+		display: block;
+		color: #1c1c1e;
+		font-size: 25px;
+		font-weight: 900;
+		margin-top: 4px;
+		line-height: 32px;
+	}
+
+	.small-btn,
+	.link-btn {
+		height: 36px;
+		padding: 0 12px;
+		border-radius: 8px;
+		background: #f2f2f7;
+		color: #007aff;
+		font-size: 13px;
+		font-weight: 800;
+	}
+
+	.top-actions {
+		display: flex;
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		margin-top: 12px;
+		width: 100%;
+	}
+
+	.top-actions .small-btn {
+		flex: 1;
+		padding: 0 6px;
+	}
+
+	.share-btn {
+		background: #007aff;
+		color: #ffffff;
+		box-shadow: 0 8px 18px rgba(0, 122, 255, 0.18);
+	}
+
+	.link-btn.danger {
+		color: #ff3b30;
+		background: #fff2f2;
+	}
+
+	.summary {
+		gap: 8px;
+		margin: 14px 0;
+	}
+
+	.summary-item {
+		flex: 1;
+		background: #ffffff;
+		border: 1px solid #e5e5ea;
+		border-radius: 8px;
+		padding: 12px;
+		box-shadow: 0 8px 20px rgba(0, 0, 0, 0.045);
+	}
+
+	.summary-label {
+		display: block;
+		color: #8e8e93;
+		font-size: 12px;
+	}
+
+	.summary-value {
+		display: block;
+		color: #1c1c1e;
+		font-size: 22px;
+		font-weight: 800;
+		margin-top: 4px;
+	}
+
+	.ok {
+		color: #34c759;
+	}
+
+	.bad,
+	.negative {
+		color: #ff3b30;
+	}
+
+	.section {
+		background: #ffffff;
+		border: 1px solid #e5e5ea;
+		border-radius: 8px;
+		padding: 15px;
+		margin-bottom: 12px;
+		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.045);
+	}
+
+	.section-title {
+		color: #1c1c1e;
+		font-size: 17px;
+		font-weight: 900;
+	}
+
+	.player-grid {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 10px;
+		margin-top: 12px;
+	}
+
+	.player-card {
+		min-height: 134px;
+		background: #f9f9fb;
+		border: 1px solid #e5e5ea;
+		border-radius: 8px;
+		padding: 12px 6px;
+		align-items: center;
+		box-sizing: border-box;
+	}
+
+	.avatar {
+		width: 52px;
+		height: 52px;
+		border-radius: 26px;
+		background: #e5e5ea;
+		align-items: center;
+		justify-content: center;
+	}
+
+	.avatar.mine {
+		background: #007aff;
+	}
+
+	.avatar-image {
+		display: block;
+		border: 2px solid #ffffff;
+		box-sizing: border-box;
+		box-shadow: 0 8px 18px rgba(0, 122, 255, 0.12);
+	}
+
+	.avatar-image.mine {
+		border-color: #007aff;
+	}
+
+	.avatar-text {
+		color: #007aff;
+		font-size: 20px;
+		font-weight: 800;
+	}
+
+	.avatar.mine .avatar-text {
+		color: #ffffff;
+	}
+
+	.player-name {
+		display: block;
+		margin-top: 8px;
+		color: #1c1c1e;
+		font-size: 13px;
+		font-weight: 800;
+		text-align: center;
+	}
+
+	.tag {
+		margin-top: 4px;
+		padding: 2px 6px;
+		border-radius: 999px;
+		background: #f2f2f7;
+		color: #007aff;
+		font-size: 11px;
+	}
+
+	.tag.muted {
+		background: #f1f4f8;
+		color: #8e8e93;
+	}
+
+	.score {
+		display: block;
+		margin-top: 6px;
+		font-size: 20px;
+		font-weight: 900;
+	}
+
+	.positive {
+		color: #34c759;
+	}
+
+	.log-row {
+		display: flex;
+		flex-direction: row;
+		justify-content: space-between;
+		align-items: center;
+		padding: 11px 0;
+		border-bottom: 1px solid #e5e5ea;
+	}
+
+	.log-main {
+		flex: 1;
+	}
+
+	.log-text {
+		display: block;
+		color: #1c1c1e;
+		font-size: 14px;
+		font-weight: 800;
+	}
+
+	.log-sub,
+	.empty,
+	.revoked {
+		display: block;
+		color: #8e8e93;
+		font-size: 12px;
+		margin-top: 4px;
+	}
+
+	.revoked {
+		color: #ff3b30;
+	}
+
+	.bottom-actions {
+		gap: 10px;
+		padding-bottom: 20px;
+	}
+
+	.primary-btn,
+	.secondary-btn,
+	.danger-btn {
+		flex: 1;
+		height: 46px;
+		border-radius: 8px;
+		font-size: 15px;
+		font-weight: 800;
+	}
+
+	.primary-btn {
+		background: #007aff;
+		color: #ffffff;
+		box-shadow: 0 10px 22px rgba(0, 122, 255, 0.2);
+	}
+
+	.secondary-btn {
+		background: #ffffff;
+		color: #007aff;
+		border: 1px solid #c7c7cc;
+	}
+
+	.danger-btn {
+		background: #ff3b30;
+		color: #ffffff;
+	}
+
+	.plain-btn {
+		width: 100%;
+		height: 40px;
+		margin-top: 10px;
+		background: #ffffff;
+		color: #8e8e93;
+		font-size: 14px;
+	}
+
+	.mask {
+		position: fixed;
+		left: 0;
+		right: 0;
+		top: 0;
+		bottom: 0;
+		background: rgba(28, 28, 30, 0.42);
+		display: flex;
+		align-items: flex-end;
+	}
+
+	.dialog {
+		width: 100%;
+		background: #ffffff;
+		border-radius: 16px 16px 0 0;
+		padding: 18px 16px 24px;
+		box-shadow: 0 -16px 40px rgba(0, 0, 0, 0.18);
+	}
+
+	.dialog-title {
+		display: block;
+		color: #1c1c1e;
+		font-size: 18px;
+		font-weight: 900;
+	}
+
+	.dialog-desc {
+		display: block;
+		color: #8e8e93;
+		font-size: 14px;
+		margin-top: 8px;
+	}
+
+	.qr-image {
+		width: 240px;
+		height: 240px;
+		margin: 18px auto 0;
+		background: #f9f9fb;
+		border-radius: 8px;
+	}
+
+	.qr-loading {
+		height: 180px;
+		align-items: center;
+		justify-content: center;
+		color: #8e8e93;
+		font-size: 14px;
+	}
+
+	.quick-score-row {
+		display: flex;
+		flex-direction: row;
+		gap: 8px;
+		margin-top: 14px;
+	}
+
+	.quick-score-btn {
+		flex: 1;
+		height: 38px;
+		border-radius: 8px;
+		background: #f2f2f7;
+		color: #007aff;
+		font-size: 14px;
+		font-weight: 800;
+	}
+
+	.input {
+		height: 44px;
+		border: 1px solid #d1d1d6;
+		border-radius: 8px;
+		padding: 0 12px;
+		background: #f9f9fb;
+		color: #1c1c1e;
+		font-size: 16px;
+		margin-top: 14px;
+	}
+
+	.input-help {
+		display: block;
+		color: #8e8e93;
+		font-size: 12px;
+		margin-top: 6px;
+	}
+
+	.dialog-actions {
+		gap: 10px;
+		margin-top: 16px;
+	}
+</style>

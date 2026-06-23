@@ -1,0 +1,36 @@
+export function formatScore(value) {
+	const numberValue = Number(value)
+	if (isNaN(numberValue)) return '0'
+	const rounded = Math.round(numberValue * 100) / 100
+	if (Math.abs(rounded % 1) < 0.001) {
+		return String(Math.round(rounded))
+	}
+	return rounded.toFixed(2)
+}
+
+export function formatSignedScore(value) {
+	const numberValue = Number(value)
+	if (numberValue > 0) return '+' + formatScore(numberValue)
+	return formatScore(numberValue)
+}
+
+export function getDisplayName(player) {
+	if (player == null) return ''
+	if (player.nickname != null && String(player.nickname) !== '') {
+		return String(player.nickname)
+	}
+	return '\u73a9\u5bb6'
+}
+
+export function getInitials(name) {
+	const text = String(name == null ? '' : name)
+	if (text.length === 0) return '\u73a9'
+	return text.substring(0, 1)
+}
+
+export function formatTime(timestamp) {
+	const date = new Date(Number(timestamp))
+	const hour = String(date.getHours()).padStart(2, '0')
+	const minute = String(date.getMinutes()).padStart(2, '0')
+	return hour + ':' + minute
+}

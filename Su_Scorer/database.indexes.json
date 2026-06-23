@@ -1,0 +1,104 @@
+{
+  "rooms": [
+    {
+      "name": "roomCode_unique",
+      "keys": {
+        "roomCode": 1
+      },
+      "unique": true
+    },
+    {
+      "name": "owner_created",
+      "keys": {
+        "ownerOpenId": 1,
+        "createdAt": -1
+      }
+    },
+    {
+      "name": "status_updated",
+      "keys": {
+        "status": 1,
+        "updatedAt": -1
+      }
+    }
+  ],
+  "room_players": [
+    {
+      "name": "room_openId_unique",
+      "keys": {
+        "roomId": 1,
+        "openId": 1
+      },
+      "unique": true
+    },
+    {
+      "name": "room_score",
+      "keys": {
+        "roomId": 1,
+        "score": -1
+      }
+    },
+    {
+      "name": "room_joined",
+      "keys": {
+        "roomId": 1,
+        "joinedAt": 1
+      }
+    },
+    {
+      "name": "open_status_updated",
+      "keys": {
+        "openId": 1,
+        "status": 1,
+        "updatedAt": -1
+      }
+    },
+    {
+      "name": "open_updated",
+      "keys": {
+        "openId": 1,
+        "updatedAt": -1
+      }
+    }
+  ],
+  "score_logs": [
+    {
+      "name": "room_seq",
+      "keys": {
+        "roomId": 1,
+        "seq": -1
+      }
+    },
+    {
+      "name": "room_request_unique",
+      "keys": {
+        "roomId": 1,
+        "clientRequestId": 1
+      },
+      "unique": true
+    },
+    {
+      "name": "room_created",
+      "keys": {
+        "roomId": 1,
+        "createdAt": -1
+      }
+    }
+  ],
+  "room_events": [
+    {
+      "name": "room_created",
+      "keys": {
+        "roomId": 1,
+        "createdAt": -1
+      }
+    },
+    {
+      "name": "type_created",
+      "keys": {
+        "type": 1,
+        "createdAt": -1
+      }
+    }
+  ]
+}

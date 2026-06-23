@@ -1,0 +1,249 @@
+<template>
+	<view class="page">
+		<view class="hero">
+			<text class="eyebrow">{{ t.finalBill }}</text>
+			<text class="title">{{ room.name || room.roomCode || roomId }}</text>
+			<text class="subtitle">{{ t.subtitle }}</text>
+		</view>
+
+		<view class="section">
+			<text class="section-title">{{ t.result }}</text>
+			<view v-for="player in rankedPlayers" :key="player.openId" class="result-row">
+				<view class="player-cell">
+					<image v-if="player.avatarUrl != null && player.avatarUrl !== ''" class="avatar" :src="player.avatarUrl" mode="aspectFill"></image>
+					<view v-else class="avatar empty-avatar">
+						<text class="avatar-text">{{ getInitials(player.nickname) }}</text>
+					</view>
+					<text class="name">{{ player.nickname }}</text>
+				</view>
+				<text :class="player.score >= 0 ? 'amount positive' : 'amount negative'">{{ formatSignedScore(player.score) }}</text>
+			</view>
+		</view>
+
+		<view class="section">
+			<text class="section-title">{{ t.payPlan }}</text>
+			<view v-if="settlements.length === 0" class="empty">{{ t.noPay }}</view>
+			<view v-for="item in settlements" :key="item.fromOpenId + item.toOpenId + item.amount" class="pay-row">
+				<text class="name">{{ item.fromName }}</text>
+				<text class="arrow">{{ t.payTo }}</text>
+				<text class="name">{{ item.toName }}</text>
+				<text class="amount">{{ formatScore(item.amount) }}</text>
+			</view>
+		</view>
+
+		<view class="actions">
+			<button class="secondary-btn" @click="goBack">{{ t.back }}</button>
+			<button class="primary-btn" open-type="share">{{ t.share }}</button>
+		</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	import { getRoomSnapshot } from '../../services/roomService.uts'
+	import { formatScore, formatSignedScore, getInitials } from '../../utils/format.uts'
+	import { buildSettlement } from '../../utils/settlement.uts'
+
+	const t = {
+		finalBill: '\u6700\u7ec8\u8d26\u5355',
+		subtitle: '\u6309\u5f53\u524d\u603b\u5206\u81ea\u52a8\u8ba1\u7b97\u8f93\u8d62\u548c\u652f\u4ed8\u5efa\u8bae\u3002',
+		result: '\u8f93\u8d62\u7ed3\u679c',
+		payPlan: '\u6e05\u7b97\u5efa\u8bae',
+		noPay: '\u6240\u6709\u73a9\u5bb6\u5df2\u6301\u5e73\uff0c\u65e0\u9700\u6e05\u7b97\u3002',
+		payTo: '\u4ed8\u7ed9',
+		back: '\u8fd4\u56de\u623f\u95f4',
+		share: '\u5206\u4eab\u8d26\u5355'
+	}
+
+	const roomId = ref('')
+	const room = ref({})
+	const players = ref([])
+
+	const rankedPlayers = computed(() => {
+		const list = players.value.slice()
+		list.sort((a, b) => b.score - a.score)
+		return list
+	})
+
+	const settlements = computed(() => buildSettlement(players.value))
+
+	onLoad((options) => {
+		roomId.value = String(options.roomId || '')
+		loadData()
+	})
+
+	onShareAppMessage(() => {
+		return {
+			title: '\u6253\u724c\u8ba1\u5206\u5668\u6700\u7ec8\u8d26\u5355',
+			path: '/pages/settlement/settlement?roomId=' + roomId.value
+		}
+	})
+
+	function loadData() {
+		getRoomSnapshot({
+			roomId: roomId.value,
+			logLimit: 1
+		}).then((res) => {
+			const data = res.data || res
+			room.value = data.room || {}
+			players.value = data.players || []
+		}).catch((error) => {
+			uni.showToast({
+				title: String(error.message || error || '\u52a0\u8f7d\u5931\u8d25'),
+				icon: 'none'
+			})
+		})
+	}
+
+	function goBack() {
+		uni.navigateBack()
+	}
+</script>
+
+<style>
+	.page {
+		min-height: 100vh;
+		padding: 18px 16px 30px;
+		background: #f2f2f7;
+	}
+
+	.hero {
+		padding: 16px 2px 20px;
+	}
+
+	.eyebrow {
+		display: block;
+		color: #8e8e93;
+		font-size: 13px;
+		font-weight: 700;
+	}
+
+	.title {
+		display: block;
+		color: #1c1c1e;
+		font-size: 32px;
+		font-weight: 900;
+		margin-top: 6px;
+		line-height: 40px;
+	}
+
+	.subtitle {
+		display: block;
+		color: #6e6e73;
+		font-size: 14px;
+		line-height: 22px;
+		margin-top: 8px;
+	}
+
+	.section {
+		background: #ffffff;
+		border: 1px solid #e5e5ea;
+		border-radius: 8px;
+		padding: 15px;
+		margin-bottom: 12px;
+		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.045);
+	}
+
+	.section-title {
+		display: block;
+		color: #1c1c1e;
+		font-size: 17px;
+		font-weight: 900;
+		margin-bottom: 8px;
+	}
+
+	.result-row,
+	.pay-row,
+	.actions {
+		display: flex;
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+	}
+
+	.result-row,
+	.pay-row {
+		padding: 12px 0;
+		border-bottom: 1px solid #e5e5ea;
+	}
+
+	.name {
+		color: #1c1c1e;
+		font-size: 14px;
+		font-weight: 800;
+	}
+
+	.player-cell {
+		display: flex;
+		flex-direction: row;
+		align-items: center;
+		gap: 10px;
+		flex: 1;
+	}
+
+	.avatar {
+		width: 36px;
+		height: 36px;
+		border-radius: 18px;
+		background: #e5e5ea;
+		flex-shrink: 0;
+		border: 2px solid #ffffff;
+		box-shadow: 0 6px 14px rgba(0, 122, 255, 0.1);
+	}
+
+	.empty-avatar {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+	}
+
+	.avatar-text {
+		color: #007aff;
+		font-size: 15px;
+		font-weight: 900;
+	}
+
+	.arrow,
+	.empty {
+		color: #8e8e93;
+		font-size: 13px;
+	}
+
+	.amount {
+		color: #007aff;
+		font-size: 18px;
+		font-weight: 900;
+	}
+
+	.positive {
+		color: #34c759;
+	}
+
+	.negative {
+		color: #ff3b30;
+	}
+
+	.actions {
+		gap: 10px;
+	}
+
+	.primary-btn,
+	.secondary-btn {
+		flex: 1;
+		height: 46px;
+		border-radius: 8px;
+		font-size: 15px;
+		font-weight: 800;
+	}
+
+	.primary-btn {
+		background: #007aff;
+		color: #ffffff;
+		box-shadow: 0 10px 22px rgba(0, 122, 255, 0.2);
+	}
+
+	.secondary-btn {
+		background: #ffffff;
+		color: #007aff;
+		border: 1px solid #c7c7cc;
+	}
+</style>

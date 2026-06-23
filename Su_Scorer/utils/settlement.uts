@@ -1,0 +1,55 @@
+export function buildSettlement(players) {
+	const payers = []
+	const receivers = []
+
+	players.forEach((player) => {
+		const score = Math.round(Number(player.score || 0) * 100) / 100
+		const item = {
+			openId: player.openId,
+			nickname: player.nickname,
+			amount: Math.abs(score)
+		}
+		if (score < 0) {
+			payers.push(item)
+		} else if (score > 0) {
+			receivers.push(item)
+		}
+	})
+
+	payers.sort((a, b) => b.amount - a.amount)
+	receivers.sort((a, b) => b.amount - a.amount)
+
+	const result = []
+	let payerIndex = 0
+	let receiverIndex = 0
+
+	while (payerIndex < payers.length && receiverIndex < receivers.length) {
+		const payer = payers[payerIndex]
+		const receiver = receivers[receiverIndex]
+		const amount = Math.round(Math.min(payer.amount, receiver.amount) * 100) / 100
+
+		if (amount > 0) {
+			result.push({
+				fromOpenId: payer.openId,
+				fromName: payer.nickname,
+				toOpenId: receiver.openId,
+				toName: receiver.nickname,
+				amount
+			})
+		}
+
+		payer.amount = Math.round((payer.amount - amount) * 100) / 100
+		receiver.amount = Math.round((receiver.amount - amount) * 100) / 100
+
+		if (payer.amount <= 0.001) payerIndex++
+		if (receiver.amount <= 0.001) receiverIndex++
+	}
+
+	return result
+}
+
+export function getScoreTotal(players) {
+	return Math.round(players.reduce((sum, player) => {
+		return sum + Number(player.score || 0)
+	}, 0) * 100) / 100
+}
